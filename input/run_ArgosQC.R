@@ -27,7 +27,7 @@ if(!dir.exists(conf$setup$maps.dir)) dir.create(conf$setup$maps.dir)
 # diag.dir
 if(!dir.exists(conf$setup$diag.dir)) dir.create(conf$setup$diag.dir)
 
-
+if ("cid" %in% names(conf$harvest)){
 cid <- conf$harvest$cid # TODO - get this from the config file.
 
 print(paste0('Operating on ',cid))
@@ -35,7 +35,11 @@ print(paste0('Operating on ',cid))
 smru_qc(wd = ".",
              config = cli[1]
              )
-
+} else if ('owner.id' %in% names(conf$harvest)){
+  cid = 'nswoo_irap' # do we need this anymore? Can we create a CID on-the-fly in the bash or Python for a project folder?
+  wc_qc(wd = ".", 
+          config = cli[1])
+} # end WC block
 
 print(getwd())
 
