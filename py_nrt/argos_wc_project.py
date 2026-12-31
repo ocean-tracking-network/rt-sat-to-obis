@@ -236,6 +236,22 @@ def sha256_hmac(message: str, key: str) -> str:
     ).hexdigest()
 
 
+
+def parse_xml_to_dict(response: str, element: str, verbose=False) -> dict[str,str]:
+    """
+    Parse specified element and sub-elements from XML response into dict.
+    """
+    data_dict = xmltodict.parse(response.content)
+    flattened_dicts = []
+    for element in data_dict.get('data', {}).get(element, {}):
+        flattened_dict = flatten_dict(element)
+        flattened_dicts.append(flattened_dict)
+        if verbose:
+            print(f'element_data: {element}')
+            print(f'flattened_dict: {flattened_dict}')
+    return flattened_dicts
+
+
 def build_request_header(a_key: str, s_key: str, payload: str):
     """
     Build the header of API request
