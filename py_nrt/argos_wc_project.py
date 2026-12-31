@@ -96,7 +96,7 @@ def show_collab_email_textbox() -> Text:
 
 
 def show_wc_akey_skey_textboxes() -> Tuple[Text, Text]:
-    display(HTML('<h3 style="margin: 0; color: blue;">Wildlife Computer portal login: access key and security key:</h3>'))
+    display(HTML('<h3 style="margin: 0; color: blue;">Wildlife Computer portal login: access key and secret key:</h3>'))
     akey_textbox = Text(
         value='',
         placeholder='WC access key',
@@ -105,7 +105,7 @@ def show_wc_akey_skey_textboxes() -> Tuple[Text, Text]:
     )
     skey_textbox = Text(
         value='',
-        placeholder='WC security key',
+        placeholder='WC secret key',
         disabled=False,
         layout=Layout(width='400px')
     )
@@ -226,6 +226,21 @@ def wc_get_collab_ids_by_email(a_key: str = None, s_key: str = None, email: str 
         raise Exception(f"Failed to parse XML response: {e}")
     except Exception as e:
         raise Exception(f"Unexpected error: {e}")
+
+def sha256_hmac(message: str, key: str) -> str:
+    """Return HMAC-SHA256 hex digest (WC API uses this)."""
+    return hmac.new(
+        key.encode("utf-8"),
+        message.encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+
+
+def build_request_header(a_key: str, s_key: str, payload: str):
+    """
+    Build the header of API request
+    """
+    return {"X-Access": a_key, "X-Hash": sha256_hmac(payload, s_key)}
 
 
 def get_deployments_for_owner_id(a_key: str, s_key: str, collaborator: str = None, verbose=False) -> pd.DataFrame:
