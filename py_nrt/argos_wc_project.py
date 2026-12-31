@@ -251,6 +251,33 @@ def parse_xml_to_dict(response: str, element: str, verbose=False) -> dict[str,st
             print(f'flattened_dict: {flattened_dict}')
     return flattened_dicts
 
+def flatten_dict(nested_dict: dict, parent_key='', separator='_')-> dict:
+    """
+    Recursively flatten a nested dictionary.
+
+    Args:
+        nested_dict: The dictionary to flatten
+        parent_key: Used internally for recursion to track parent keys
+        separator: The separator to use between nested keys
+
+    Returns:
+        A flattened dictionary with keys like 'parent_child_grandchild'
+    """
+    flattened = {}
+
+    for key, value in nested_dict.items():
+        # Create the new key
+        new_key = f"{parent_key}{separator}{key}" if parent_key else key
+
+        if isinstance(value, dict):
+            # Recursively flatten nested dictionary
+            flattened.update(flatten_dict(value, new_key, separator))
+        else:
+            # Add the key-value pair
+            flattened[new_key] = value
+
+    return flattened
+
 
 def build_request_header(a_key: str, s_key: str, payload: str):
     """
