@@ -91,7 +91,7 @@ def show_collab_email_textbox() -> Text:
         layout=Layout(width='400px')
     )
     display(HTML('<h3 style="margin: 0; color: blue;">Collaborator email on WC portal:</h3>'))
-    display(cid_textbox)
+    display(collab_email_textbox)
     return collab_email_textbox
 
 
@@ -126,10 +126,149 @@ def get_user_input(user_input_dict: Dict) -> Optional[Tuple]:
     # Validate all widgets
     for key, widget in user_input_dict.items():
         if not evaluate_input(key, widget):
-            return None, None, None, None, None
+            return None, None, None, None, None, None, None
+
     upload_mode = 'delay' if 'delay' in user_input_dict['upload_mode'].value else 'nrt'
-    project_id = '_'.join([user_input_dict['program'].value, user_input_dict['cid'].value])
-    return (user_input_dict['program'].value, upload_mode, user_input_dict['cid'].value, user_input_dict['collectioncode'].value, project_id)
+    project_id = '_'.join([
+        user_input_dict['program'].value,
+        user_input_dict['collab_email'].value.replace('@', '_'),
+    ])
+
+    return (
+        user_input_dict['program'].value,
+        upload_mode,
+        user_input_dict['collab_email'].value,
+        user_input_dict['akey'].value,
+        user_input_dict['skey'].value,
+        user_input_dict['collectioncode'].value,
+        project_id
+    )
+
+def wc_get_collab_ids_by_email(a_key: str = None, s_key: str = None, email: str = None, verbose: bool = False) -> str:
+    """
+    Get collaborator IDs from Wildlife Computers API.
+    :param a_key:  Wildlife Computers API Access Key
+    :param s_key:  Wildlife Computers API Secret Key
+    :param email:  Email address to match a collaborator directly
+    :param verbose:  print verbose output
+    :return: if only one ID for the collaborator email else display all collaborators in a radio boxes for uers to select
+    """
+
+    # Input validation
+    if a_key is None:
+        raise ValueError("A valid wc.akey (Access Key) must be provided when downloading data from Wildlife Computers")
+    if s_key is None:
+        raise ValueError("A valid wc.skey (Secret Key) must be provided when downloading data from Wildlife Computers")
+    url = WC_API_ENDPOINT
+
+    # Generate hash (SHA256 of "action=get_collaborators" with secret key)
+    message = "action=get_collaborators"
+    hash_result = hmac.new(s_key.encode('utf-8'), message.encode('utf-8'), hashlib.sha256).hexdigest()
+
+    if verbose:
+        print(f"Generated hash: {hash_result}")
+
+    # Prepare headers
+    headers = {'X-Access': a_key, 'X-Hash': hash_result}
+
+    # Prepare form data
+    data = {'action': 'get_collaborators'}
+
+    try:
+        # Make the POST request
+        response = requests.post(url, headers=headers, data=data)
+        response.raise_for_status()  # Raise exception for bad status codes
+
+        if verbose:
+            print(f"Response status: {response.status_code}")
+            print(f"Response content (first 500 chars): {response.text[:500]}")
+
+        # Parse XML response
+        root = ET.fromstring(response.content)
+
+        # Extract collaborator data
+        collaborators = []
+        for collaborator in root.findall('.//collaborator'):
+            collaborator_dict = {}
+            for child in collaborator:
+                collaborator_dict[child.tag] = child.text
+            collaborators.append(collaborator_dict)
+
+        # Convert to DataFrame
+        if collaborators:
+            collab_df = pd.DataFrame(collaborators)
+        else:
+            collab_df = pd.DataFrame()
+            if verbose:
+                warnings.warn("No collaborators found in response")
+
+        # Try to match the requested email first
+        if email is not None and not collab_df.empty and 'email_address' in collab_df.columns:
+            match = collab_df[collab_df['email_address'].str.lower() == email.lower()]
+            if len(match) == 1:
+                collab_id = str(match.iloc[0]['id'])
+                if verbose:
+                    print(f"Found single collaborator matching email: {email} -> id={collab_id}")
+                return collab_id
+            elif verbose:
+                warnings.warn(f"No single collaborator found matching email: {email}")
+
+        # Fallback: let the user pick from the list
+        collab_list = [f"{email_val} - {id_val}" for id_val, email_val in zip(collab_df['id'], collab_df['email_address'])]
+
+        show_df(collab_df, 'collab_df', True)
+        print(f'Did not find collaborator by email: {email}. Belows are all collaborator(s) shared project with the login account '
+              f'\nCopy the correct email to Collaborator email on WC portal. Or require PI to share the project with login account.')
+
+    except requests.exceptions.RequestException as e:
+        raise Exception(f"API request failed: {e}")
+    except ET.ParseError as e:
+        raise Exception(f"Failed to parse XML response: {e}")
+    except Exception as e:
+        raise Exception(f"Unexpected error: {e}")
+
+
+def get_deployments_for_owner_id(a_key: str, s_key: str, collaborator: str = None, verbose=False) -> pd.DataFrame:
+    if not collaborator:
+        print('Select a collaborator_id to proceed')
+        return pd.DataFrame
+    payload = f"action=get_deployments&owner_id={collaborator.split(' - ')[-1]}"
+    response = requests.post(WC_API_ENDPOINT, data=payload, headers=build_request_header(a_key, s_key, payload))
+    if verbose:
+        print(response)
+        print(response.text)
+    # Parse deployment nodes
+    flattened_dicts = parse_xml_to_dict(response, 'deployment')
+    deployment_df = pd.DataFrame(flattened_dicts)
+    rename_dict = {
+        'id': 'tag_uuid',
+        'argos_ptt_decimal': 'ptt',
+        'argos_program_number': 'tag_program_number',
+        'last_location_location_date': 'last_loc_date',
+        'labels_category_name': 'label_name',
+        'labels_category_label': 'label',
+        'last_location_latitude': 'last_loc_lat',
+        'last_location_longitude': 'last_loc_lon',
+        'tag_tag_type': 'tag_type',
+        'source_source': 'tag_type',
+        'tag_serial_number': 'serial_number'
+    }
+    columns = [
+        'tag_uuid', 'ptt', 'tag_program_number', 'status', 'tag_type', 'serial_number', 'last_update_date', 'label_name', 'label',
+        'last_loc_date','last_loc_lat', 'last_loc_lon',
+        'deploy_id','deployment_start_date', 'deployment_end_date',
+        'deployment_start_latitude', 'argos_first_uplink_date', 'argos_last_uplink_date'
+    ]
+    deployment_df = deployment_df.rename(columns=rename_dict)
+    # Convert epoch to datetime
+    for col in [col for col in deployment_df.columns if col.endswith('_date')]:
+        # Ensure numeric conversion first, then parse as Unix timestamp (seconds)
+        numeric_values = pd.to_numeric(deployment_df[col], errors='coerce')
+        deployment_df[col] = pd.to_datetime(numeric_values, unit='s', utc=True)
+    print(f'Showing {len(deployment_df)} tag(s) for collaborator: {collaborator}')
+    show_df(deployment_df[columns], 'deployment_df', True)
+
+    return deployment_df
 
 
 def show_smru_login_or_local_mdb(qc_input_path: str, program: str, upload_mode: str, cid: str, collectioncode, base_url) -> Optional[Tuple]:
