@@ -19,6 +19,8 @@ from pykeepass.exceptions import CredentialsError
 from sqlalchemy import create_engine, VARCHAR, text
 from sqlalchemy.engine import Engine
 from termcolor import colored
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 
 def run_from_ipython():  # pragma: no cover
@@ -599,22 +601,66 @@ def get_ip_by_hostname(verbose=True) -> str:
     return ip_address
 
 
-def pull_sat_tags_from_otnunit_to_otnsat(auth_file: str = './py_nrt/database_conn_string.auth'):
-    engine = get_engine(auth_file)
-    url = engine.url
-    username = url.username
-    password = url.password
+def read_source_dbs(auth_file: str) -> list[dict]:
+    """Read one source database per line: user=... password=... host=... dbname=... port=..."""
+    required = {"user", "password", "host", "dbname", "port"}
+    sources = []
+    with open(auth_file) as f:
+        for line_no, line in enumerate(f, start=1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            source = dict(part.split("=", 1) for part in line.split() if "=" in part)
+            missing = required - source.keys()
+            if missing:
+                # Don't print the line itself: it contains a password
+                raise ValueError(f"{auth_file} line {line_no}: missing {', '.join(sorted(missing))}")
+            sources.append(source)
+    if not sources:
+        raise ValueError(f"{auth_file}: no source databases found")
+    return sources
 
-    with engine.begin() as conn:
-        conn.execute(
-            text("SELECT obis.repopulate_satellite_tags(:username, :password)"),
-            {"username": username, "password": password},
-        )
+
+def pull_sat_tags_from_otnunit_to_otnsat(
+    auth_file: str = './py_nrt/source_databases.auth',
+    dest_auth_file: str = './py_nrt/database_conn_string.auth',
+):
+    """Pull satellite tags from every database in auth_file into the dest_auth_file database."""
+    sources = read_source_dbs(auth_file)
+    engine = get_engine(dest_auth_file)
+    failed = []
+
+    for source in sources:
+        name = f"{source['dbname']} on {source['host']}"
+        try:
+            # One transaction per source: a failure only rolls back that source
+            with engine.begin() as conn:
+                conn.execute(
+                    text("""
+                        SELECT obis.repopulate_satellite_tags(
+                            p_username => :user,
+                            p_password => :password,
+                            v_host     => :host,
+                            v_port     => :port,
+                            v_dbname   => :dbname
+                        )
+                    """),
+                    {key: source[key] for key in ("user", "password", "host", "port", "dbname")},
+                )
+            print(f"Loaded {name}")
+        except DBAPIError as e:
+            # Use e.orig: str(e) would include the password
+            print(f"FAILED {name}: {e.orig}")
+            failed.append(name)
+
+    with engine.connect() as conn:
         row_count = conn.execute(
-            text("SELECT COUNT(*) FROM obis.otn_satellite_tags_animals")
+            text("SELECT COUNT(*) FROM obis.otn_satellite_tags")
         ).scalar_one()
+    print(f"obis.otn_satellite_tags: {row_count} rows, {len(sources) - len(failed)} of {len(sources)} sources loaded")
 
-    print(f"Repopulated obis.otn_satellite_tags_animals: {row_count} rows")
+    if failed:
+        raise RuntimeError(f"Failed sources: {', '.join(failed)}")
     return row_count
 
 

@@ -487,6 +487,7 @@ def download_and_extract(mdb_url: str, cid: str, dest_path: Path, timeout: int=1
 
 
 def get_all_otn_sat_tags(engine: Engine) -> pd.DataFrame:
+
     """Fetch all records from the obis.otn_satellite_tags table."""
     sat_tag_df = pd.read_sql_query(
         f'SELECT * FROM {OTN_SATELLITE_TAGS_TABLE}',
@@ -495,8 +496,11 @@ def get_all_otn_sat_tags(engine: Engine) -> pd.DataFrame:
     return sat_tag_df
 
 
-def prompt_potential_match_otn_tags(engine: Engine, deployment_df: pd.DataFrame, collectioncode: str='unknown'):
+def prompt_potential_match_otn_tags(engine: Engine, deployment_df: pd.DataFrame, collectioncode: str='unknown', exclude_non_sn=True):
     all_otn_sat_tag_df = get_all_otn_sat_tags(engine)
+    print(all_otn_sat_tag_df)
+    if exclude_non_sn:
+        deployment_df = deployment_df[~deployment_df.serial_number.isna()]
 
     if collectioncode and collectioncode.lower() !='unknown':
         subset_otn_sat_tag_df = all_otn_sat_tag_df[all_otn_sat_tag_df['tag_collectioncode'] == collectioncode.upper()]
@@ -513,44 +517,44 @@ def prompt_potential_match_otn_tags(engine: Engine, deployment_df: pd.DataFrame,
 
     match_df_disp_cols = ['tag_catalognumber', 'tag_locality', 'ptt_code', 'collectornumber', 'tag_startdatetime', 'tag_enddatetime', 'institutioncode', 'collector', 'scientificname', 'commonname', 'organism_id']
     for index, row in deployment_df.iterrows():
-        display(HTML(f'<h3>- WC tag_ref: {row["REF"]} ({str(row["ON_DATE"]).split(" ")[0]} to {str(row["OFF_DATE"]).split(" ")[0]})</h3>'))
+        display(HTML(f'<h3>- WC UUID: {row["tag_uuid"]}; ptt: {row.ptt}; serial_number number: {row.serial_number} ({str(row["argos_first_uplink_date"]).split(" ")[0]} to {str(row["argos_last_uplink_date"]).split(" ")[0]})</h3>'))
 
         # If existing match found, display remove match button.
-        existing_match_dict = get_existing_tag_mapping(engine, row["REF"])
+        existing_match_dict = get_existing_tag_mapping(engine, row['tag_uuid'])
         if existing_match_dict:
             display(HTML(f'<h4>Previously matched to collectornumber: {existing_match_dict["catalognumber"]} on {existing_match_dict["last_updated"].strftime("%Y-%m-%d")} by {"auto-match" if existing_match_dict["auto_match"] else "manual-match"}.</h4>'))
             show_df(subset_otn_sat_tag_df[subset_otn_sat_tag_df["tag_catalognumber"]==existing_match_dict["catalognumber"]], save_as_file='otn_sat_tag_df.csv', show_all_rows=True)
             remove_btn = widgets.Button(description='Remove Match', button_style='primary')
-            remove_btn.on_click(partial(do_remove_match, engine, existing_match_dict["catalognumber"], row["REF"]))
+            remove_btn.on_click(partial(do_remove_match, engine, existing_match_dict["catalognumber"], row["tag_uuid"]))
             print('To change this matching, first remove existing matching then run this cell gain.')
             display(remove_btn)
             continue
 
-        # Match to otn_satellite_tags by PTT and BODY
-        match_by_ptt_body_df = subset_otn_sat_tag_df.loc[
-            (subset_otn_sat_tag_df['ptt_code'].astype(str) == str(row['PTT'])) &
-            (subset_otn_sat_tag_df['collectornumber'].astype(str) == str(row['BODY']))
+        # Match to otn_satellite_tags by ptt and serial_number
+        match_by_ptt_sn_df = subset_otn_sat_tag_df.loc[
+            (subset_otn_sat_tag_df['ptt_code'].astype(str) == str(row['ptt'])) &
+            (subset_otn_sat_tag_df['collectornumber'].astype(str) == str(row['serial_number']))
             ]
-        if not match_by_ptt_body_df.empty:
-            display(HTML(f'<h4>Found possible matching tag(s) and related animal(s) by PTT and BODY:</h4>'))
-            show_match_widgets(engine, match_by_ptt_body_df, row["REF"], match_df_disp_cols)
+        if not match_by_ptt_sn_df.empty:
+            display(HTML(f'<h4>Found possible matching tag(s) and related animal(s) by ptt and serial_number:</h4>'))
+            show_match_widgets(engine, match_by_ptt_sn_df, row["tag_uuid"], match_df_disp_cols)
             continue
 
         # Match to otn_satellite_tags by PTT
-        match_by_ptt_df = subset_otn_sat_tag_df.loc[subset_otn_sat_tag_df['ptt_code'].astype(str) == str(row['PTT'])]
+        match_by_ptt_df = subset_otn_sat_tag_df.loc[subset_otn_sat_tag_df['ptt_code'].astype(str) == str(row['ptt'])]
         if not match_by_ptt_df.empty:
             display(HTML(f'<h4>Found possible matching tag(s) and related animal(s) by PTT only:</h4>'))
-            show_match_widgets(engine, match_by_ptt_df, row["REF"], match_df_disp_cols)
+            show_match_widgets(engine, match_by_ptt_df, row["tag_uuid"], match_df_disp_cols)
             continue
 
-        # Match to otn_satellite_tags by BODY
-        match_by_code_df = subset_otn_sat_tag_df.loc[subset_otn_sat_tag_df['collectornumber'].astype(str) == str(row['BODY'])]
+        # Match to otn_satellite_tags by serial_number
+        match_by_code_df = subset_otn_sat_tag_df.loc[subset_otn_sat_tag_df['collectornumber'].astype(str) == str(row['serial_number'])]
         if not match_by_code_df.empty:
-            display(HTML(f'<h4>Found possible matching tag(s) and related animal(s) by BODY number only:</h4>'))
-            show_match_widgets(engine, match_by_code_df, row["REF"], match_df_disp_cols)
+            display(HTML(f'<h4>Found possible matching tag(s) and related animal(s) by serial_number number only:</h4>'))
+            show_match_widgets(engine, match_by_code_df, row["tag_uuid"], match_df_disp_cols)
             continue
 
-        display(HTML(f'<h4>No possible matching OTN tag found by PTT or BODY number. Please manually search for matching catalognumber and Save the match.</h4>'))
+        display(HTML(f'<h4>No possible matching OTN tag found by ptt or serial_number number. Please confirm these tags has been loaded into OTN Node. Or manually search for matching catalognumber and Save the match.</h4>'))
         catalognumber_text = widgets.Text(
             value='',
             placeholder='OTN tag catalognumber',
@@ -562,7 +566,7 @@ def prompt_potential_match_otn_tags(engine: Engine, deployment_df: pd.DataFrame,
             description='Save',
             button_style='primary'
         )
-        manual_submit_btn.on_click(partial(do_match, engine, catalognumber_text, row["REF"]))
+        manual_submit_btn.on_click(partial(do_match, engine, catalognumber_text, row["tag_uuid"]))
         display(catalognumber_text)
         display(manual_submit_btn)
 
@@ -574,7 +578,7 @@ def show_match_widgets(engine:Engine, match_df: pd.DataFrame, tag_ref: str, disp
     show_df(match_df[disp_cols], save_as_file=f'{tag_ref}_match.csv', show_all_rows=True)
     otn_sat_tag_dropdown = Dropdown(options=match_df['tag_catalognumber'].tolist())
     submit_btn = widgets.Button(description="Save", button_style='primary')
-    submit_btn.on_click(partial(do_match, engine, otn_sat_tag_dropdown,tag_ref))
+    submit_btn.on_click(partial(do_match, engine, otn_sat_tag_dropdown, tag_ref))
     display(otn_sat_tag_dropdown)
     display(submit_btn)
 
@@ -620,7 +624,7 @@ def do_match(engine: Engine, widget: Any, tag_ref: str, submit_btn: Button):
     '''
     all_otn_sat_tags = get_all_otn_sat_tags(engine)['tag_catalognumber'].tolist()
     if widget.value not in all_otn_sat_tags:
-        print(f'catalognumber: {widget.value} is not found in {TAG_REF_CATALOGNUMBER_MATCH_TABLE}. Please try again.')
+        print(f'catalognumber: {widget.value} is not found in {OTN_SATELLITE_TAGS_TABLE}. Please try again.')
         widget.value = f'{widget.value} is not found - try again'
         return
 
@@ -1064,8 +1068,8 @@ def export_deployment_for_argosqc(program: str, cid: str, deployment_df: pd.Data
     column_mapping = {
         'sattag_program': 'GREF',
         'device_id': 'REF',
-        'ptt': 'PTT',
-        'body': 'BODY',
+        'ptt': 'ptt',
+        'body': 'serial_number',
         'device_wmo_ref': 'WMO',
         'tag_type': 'PARMS',
         'species': 'SPECIES',
