@@ -22,6 +22,7 @@ from termcolor import colored
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+UNDEFINED_TABLE = "42P01"  # Postgres error code for "relation does not exist"
 
 def run_from_ipython():  # pragma: no cover
     """
@@ -628,6 +629,7 @@ def pull_sat_tags_from_otnunit_to_otnsat(
     """Pull satellite tags from every database in auth_file into the dest_auth_file database."""
     sources = read_source_dbs(auth_file)
     engine = get_engine(dest_auth_file)
+    skipped = []
     failed = []
 
     for source in sources:
@@ -649,15 +651,26 @@ def pull_sat_tags_from_otnunit_to_otnsat(
                 )
             print(f"Loaded {name}")
         except DBAPIError as e:
-            # Use e.orig: str(e) would include the password
-            print(f"FAILED {name}: {e.orig}")
-            failed.append(name)
+            # Use e.orig: str(e) would include the password. Drop CONTEXT: it repeats the whole SQL.
+            message = str(e.orig).split("CONTEXT:")[0].strip()
+            # psycopg2 calls the error code pgcode, psycopg 3 calls it sqlstate
+            code = getattr(e.orig, "pgcode", None) or getattr(e.orig, "sqlstate", None)
+            if code == UNDEFINED_TABLE:
+                print(f"SKIPPED {name}: {message}")
+                skipped.append(name)
+            else:
+                print(f"FAILED {name}: {message}")
+                failed.append(name)
 
     with engine.connect() as conn:
         row_count = conn.execute(
             text("SELECT COUNT(*) FROM obis.otn_satellite_tags")
         ).scalar_one()
-    print(f"obis.otn_satellite_tags: {row_count} rows, {len(sources) - len(failed)} of {len(sources)} sources loaded")
+    loaded = len(sources) - len(skipped) - len(failed)
+    print(
+        f"obis.otn_satellite_tags: {row_count} rows "
+        f"({loaded} sources loaded, {len(skipped)} skipped, {len(failed)} failed)"
+    )
 
     if failed:
         raise RuntimeError(f"Failed sources: {', '.join(failed)}")
